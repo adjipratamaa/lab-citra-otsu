@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Otsu - Lab Citra</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="bar">
+  <div class="logo"><i></i>lab citra · otsu</div>
+  <nav class="tabs">
+    <button class="tab on" data-s="0"><b>1</b>Input</button>
+    <button class="tab" data-s="1"><b>2</b>Proses</button>
+    <button class="tab" data-s="2"><b>3</b>Output</button>
+  </nav>
+  <div class="sp"></div>
+</header>
+
+<main>
+  <!-- ===== MENU 1: INPUT ===== -->
+  <section class="sec on" id="s0">
+    <div class="stagebox" id="bin">
+      <div class="stage" id="pvf"><canvas id="pv"></canvas><div class="tag l">Gambar asli</div></div>
+    </div>
+    <div class="panel">
+      <h1>Input gambar</h1>
+      <p class="d">Pilih gambar yang akan diproses. Program akan mengubahnya ke abu-abu, lalu mencari batas hitam-putih terbaik dengan algoritma Otsu.</p>
+      <label class="drop" id="drop" for="file"><b>Pilih gambar</b>atau seret file ke sini (PNG, JPG, BMP)</label>
+      <input id="file" type="file" accept="image/*" hidden>
+      <div class="kv">
+        <span>Ukuran</span><span id="iw">-</span>
+        <span>Jumlah piksel</span><span id="ip">-</span>
+        <span>Jenis citra</span><span>Warna (RGB) → abu-abu</span>
+      </div>
+      <div class="row">
+        <button class="btn" id="useDemo">Pakai gambar contoh</button>
+        <button class="btn hot" id="go1">Lanjut ke Proses →</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== MENU 2: PEMROSESAN ===== -->
+  <section class="sec" id="s1">
+    <div class="pl">
+      <div class="stagebox" id="bpp">
+        <div class="stage" id="ppf"><canvas id="pp"></canvas><div class="tag r" id="pptag">Hasil biner</div></div>
+      </div>
+      <div class="row">
+        <div class="sl">Batas T<input type="range" id="t" min="0" max="255" value="128"><b id="tv">128</b></div>
+        <button class="btn" id="useOtsu">Pakai hasil Otsu</button>
+      </div>
+      <div class="ot">Saran Otsu: T = <b id="ot">-</b> · <span id="sv"></span></div>
+      <div class="row"><button class="btn hot" id="go2">Lihat Output →</button></div>
+    </div>
+    <div class="charts">
+      <div class="card">
+        <h2>Langkah 1 · Histogram</h2>
+        <p class="d">Ubah ke abu-abu (<code>0,299·R + 0,587·G + 0,114·B</code>), lalu hitung jumlah piksel untuk tiap nilai 0 sampai 255. Garis tegak oranye = batas T.</p>
+        <div class="cv"><canvas id="hist"></canvas></div>
+      </div>
+      <div class="card">
+        <h2>Langkah 2 sampai 4 · Variansi antar kelas</h2>
+        <p class="d">Coba setiap t: bagi piksel jadi gelap (≤ t) dan terang (&gt; t), lalu hitung <code>σ² = w₀·w₁·(μ₀−μ₁)²</code>. Otsu memilih t dengan σ² terbesar (garis putus-putus hitam).</p>
+        <div class="cv"><canvas id="var"></canvas></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== MENU 3: HASIL ===== -->
+  <section class="sec" id="s2">
+    <div class="stagebox" id="bhs">
+      <div class="stage" id="stage">
+        <canvas id="a"></canvas><canvas id="b"></canvas>
+        <div class="handle" id="handle"></div>
+        <div class="tag l">Sebelum</div><div class="tag r">Sesudah</div>      </div>
+    </div>
+    <div class="panel">
+      <h1>Output</h1>
+      <div class="big"><small>Batas yang dipakai (T)</small><span id="rT">-</span></div>
+      <p class="d" id="rs"></p>
+      <div class="g">
+        <div class="gb"><small>Kelompok gelap</small><span id="s0v"></span></div>
+        <div class="gb"><small>Kelompok terang</small><span id="s1v"></span></div>
+      </div>
+      <p class="d">Geser garis putih pada gambar untuk membandingkan sebelum dan sesudah.</p>
+      <div class="row">
+        <button class="btn solid" id="save">Simpan gambar hasil</button>
+        <button class="btn" id="back">Ganti gambar</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+// warna utama diambil otomatis dari style.css (variabel --acc)
+const ACC=getComputedStyle(document.documentElement).getPropertyValue('--acc').trim()||'#E85D04';
+let orig=null,g=null,W=0,H=0,hist=[],vari=[],N=0,sumAll=0,T=128,TO=128,cur=0;
+
+// ===== ALGORITMA OTSU (manual) =====
+function analyze(){
+  hist=new Array(256).fill(0);
+  for(let i=0;i<g.length;i++)hist[g[i]]++;
+  N=g.length;sumAll=0;
+  for(let i=0;i<256;i++)sumAll+=i*hist[i];
+  vari=new Array(256).fill(0);
+  let wB=0,sumB=0,best=-1;
+  for(let t=0;t<256;t++){
+    wB+=hist[t];sumB+=t*hist[t];           // kelompok gelap: nilai <= t
+    const wF=N-wB;                          // kelompok terang: nilai > t
+    if(wB===0||wF===0){vari[t]=0;continue}
+    const mB=sumB/wB,mF=(sumAll-sumB)/wF;
+    vari[t]=(wB/N)*(wF/N)*(mB-mF)*(mB-mF);  // variansi antar kelas
+    if(vari[t]>best){best=vari[t];TO=t}
+  }
+}
+function groupStats(){
+  let n0=0,s0=0;
+  for(let i=0;i<=T;i++){n0+=hist[i];s0+=i*hist[i]}
+  const n1=N-n0,s1=sumAll-s0;
+  return {n0,n1,m0:n0?s0/n0:0,m1:n1?s1/n1:0};
+}
+
+// ===== MENU / HALAMAN =====
+function show(n){
+  cur=n;
+  document.querySelectorAll('.sec').forEach((s,i)=>s.classList.toggle('on',i===n));
+  document.querySelectorAll('.tab').forEach((t,i)=>t.classList.toggle('on',i===n));
+  update();
+}
+document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>show(+t.dataset.s));
+$('go1').onclick=()=>show(1);
+$('go2').onclick=()=>show(2);
+$('back').onclick=()=>show(0);
+
+// ===== TAMPILAN =====
+function fitBox(boxId,frameId){
+  if(!W)return;
+  const box=$(boxId),cs=getComputedStyle(box);
+  const bw=box.clientWidth-parseFloat(cs.paddingLeft)*2,bh=box.clientHeight-parseFloat(cs.paddingTop)*2;
+  const s=Math.min(bw/W,bh/H);
+  $(frameId).style.width=Math.floor(W*s)+'px';$(frameId).style.height=Math.floor(H*s)+'px';
+}
+function prep(c){
+  const d=devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;
+  c.width=Math.round(w*d);c.height=Math.round(h*d);
+  const x=c.getContext('2d');x.setTransform(d,0,0,d,0,0);return [x,w,h];
+}
+function drawImages(){
+  const A=new ImageData(W,H),B=new ImageData(W,H);
+  for(let i=0;i<g.length;i++){
+    const p=i*4,v=g[i],bw=v>T?255:0;
+    A.data[p]=A.data[p+1]=A.data[p+2]=v;A.data[p+3]=255;
+    B.data[p]=B.data[p+1]=B.data[p+2]=bw;B.data[p+3]=255;
+  }
+  [['a',orig],['b',B],['pv',orig],['pp',B]].forEach(([id,im])=>{const c=$(id);c.width=W;c.height=H;c.getContext('2d').putImageData(im,0,0)});
+}
+function marker(x,t,cw,base,col,dash){
+  const px=(t+.5)*cw/256;x.save();x.strokeStyle=col;x.lineWidth=2;if(dash)x.setLineDash([5,4]);
+  x.beginPath();x.moveTo(px,6);x.lineTo(px,base);x.stroke();x.restore();
+}
+function labels(x,cw,ch,l,r){
+  x.fillStyle='#6b6b6b';x.font='15px DM Mono, monospace';x.textAlign='left';x.fillText(l,2,ch-4);x.textAlign='right';x.fillText(r,cw-2,ch-4);x.textAlign='left';
+}
+function drawHist(){
+  const [x,cw,ch]=prep($('hist')),base=ch-26,m=Math.max(...hist)||1,bw=cw/256;
+  for(let i=0;i<256;i++){const h=hist[i]/m*(base-12);x.fillStyle=i<=T?'#CFCFCF':ACC;x.fillRect(i*bw,base-h,Math.max(1,bw),h)}
+  marker(x,TO,cw,base,'#111111',true);marker(x,T,cw,base,ACC,false);
+  labels(x,cw,ch,'0 (hitam)','255 (putih)');
+}
+function drawVar(){
+  const [x,cw,ch]=prep($('var')),base=ch-26,m=Math.max(...vari)||1;
+  const Y=i=>base-vari[i]/m*(base-14);
+  x.beginPath();x.moveTo(0,base);for(let i=0;i<256;i++)x.lineTo(i*cw/255,Y(i));x.lineTo(cw,base);x.closePath();
+  x.globalAlpha=.2;x.fillStyle=ACC;x.fill();x.globalAlpha=1;
+  x.beginPath();for(let i=0;i<256;i++){const px=i*cw/255;i?x.lineTo(px,Y(i)):x.moveTo(px,Y(i))}
+  x.strokeStyle=ACC;x.lineWidth=2.5;x.stroke();
+  marker(x,TO,cw,base,'#111111',true);
+  x.beginPath();x.arc(T*cw/255,Y(T),6,0,7);x.fillStyle=ACC;x.fill();x.strokeStyle='#fff';x.lineWidth=2;x.stroke();
+  labels(x,cw,ch,'t = 0','t = 255');
+}
+function update(){
+  if(!g)return;
+  drawImages();
+  $('tv').textContent=T;$('t').value=T;$('ot').textContent=TO;
+  $('sv').textContent=`σ²(T) = ${vari[T].toFixed(0)} dari maks ${vari[TO].toFixed(0)}`;
+  $('iw').textContent=`${W} × ${H} piksel`;$('ip').textContent=(W*H).toLocaleString('id-ID');
+  const s=groupStats(),pct=n=>(n/N*100).toFixed(1);
+  $('rT').textContent=T;
+  $('s0v').innerHTML=`nilai 0–${T}<br>${pct(s.n0)}% piksel<br>rata-rata μ₀ = ${s.m0.toFixed(1)}`;
+  $('s1v').innerHTML=`nilai ${T+1}–255<br>${pct(s.n1)}% piksel<br>rata-rata μ₁ = ${s.m1.toFixed(1)}`;
+  $('rs').textContent=`Piksel dengan nilai di atas ${T} diubah menjadi putih (255), sisanya menjadi hitam (0). `+
+    (T===TO?'Ini adalah batas pilihan algoritma Otsu.':`Ini batas manual, bukan pilihan Otsu (T = ${TO}).`);
+  if(cur===0)fitBox('bin','pvf');
+  if(cur===1){fitBox('bpp','ppf');$('pptag').textContent='Hasil biner · T = '+T;drawHist();drawVar()}
+  if(cur===2)fitBox('bhs','stage');
+}
+$('t').oninput=e=>{T=+e.target.value;update()};
+$('useOtsu').onclick=()=>{T=TO;update()};
+addEventListener('resize',update);
+
+// ===== INPUT GAMBAR =====
+function setGray(im){
+  orig=im;W=im.width;H=im.height;g=new Uint8Array(W*H);
+  for(let i=0;i<g.length;i++){const p=i*4;g[i]=Math.round(0.299*im.data[p]+0.587*im.data[p+1]+0.114*im.data[p+2])}
+  analyze();T=TO;update();
+}
+function demo(){
+  const c=document.createElement('canvas');c.width=480;c.height=320;const x=c.getContext('2d');
+  const bg=x.createLinearGradient(0,0,480,320);bg.addColorStop(0,'#CFCBC2');bg.addColorStop(1,'#EFECE4');x.fillStyle=bg;x.fillRect(0,0,480,320);
+  [[90,80,44],[210,70,32],[340,95,50],[420,230,36],[260,210,46],[110,240,38],[390,40,22],[40,170,24]].forEach(([cx,cy,r])=>{
+    const rg=x.createRadialGradient(cx-r/3,cy-r/3,r/6,cx,cy,r);rg.addColorStop(0,'#5A5866');rg.addColorStop(1,'#34323D');
+    x.fillStyle=rg;x.beginPath();x.arc(cx,cy,r,0,7);x.fill()});
+  for(let i=0;i<5000;i++){x.fillStyle=`rgba(${Math.random()<.5?'255,255,255':'0,0,0'},.07)`;x.fillRect(Math.random()*480,Math.random()*320,2,2)}
+  setGray(x.getImageData(0,0,480,320));
+}
+function loadFile(f){
+  if(!f||!f.type.startsWith('image/'))return;
+  const i=new Image();i.onload=()=>{
+    const s=Math.min(1,480/Math.max(i.width,i.height)),w=Math.round(i.width*s),h=Math.round(i.height*s);
+    const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');x.drawImage(i,0,0,w,h);setGray(x.getImageData(0,0,w,h))};
+  i.src=URL.createObjectURL(f);
+}
+$('file').onchange=e=>loadFile(e.target.files[0]);
+$('useDemo').onclick=demo;
+addEventListener('dragover',e=>{e.preventDefault();$('drop').classList.add('over')});
+addEventListener('dragleave',()=>$('drop').classList.remove('over'));
+addEventListener('drop',e=>{e.preventDefault();$('drop').classList.remove('over');loadFile(e.dataTransfer.files[0]);show(0)});
+$('save').onclick=()=>{$('b').toBlob(b=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='hasil_otsu.png';a.click()})};
+
+// ===== SLIDER PERBANDINGAN (menu hasil) =====
+const stage=$('stage'),handle=$('handle');let drag=false;
+function setPos(p){p=Math.max(0,Math.min(100,p));handle.style.left=p+'%';$('b').style.clipPath=`inset(0 0 0 ${p}%)`}
+handle.addEventListener('pointerdown',e=>{drag=true;handle.setPointerCapture(e.pointerId)});
+handle.addEventListener('pointerup',()=>drag=false);
+stage.addEventListener('pointermove',e=>{if(!drag)return;const r=stage.getBoundingClientRect();setPos((e.clientX-r.left)/r.width*100)});
+
+setPos(50);demo();
+</script>
+</body>
+</html>
